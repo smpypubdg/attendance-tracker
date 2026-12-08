@@ -10,6 +10,7 @@
 
     <!-- Tailwind CSS -->
     <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
     <!-- Google Fonts: Plus Jakarta Sans -->
     <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@300;400;500;600;700;800&display=swap" rel="stylesheet">
     <!-- Lucide Icons -->
@@ -2380,6 +2381,7 @@
                 <h3 class="font-extrabold text-ice-50">Edit Data Murid</h3>
                 <input id="edit-nisn" value="${escHtml(st.nisn)}" inputmode="numeric" class="w-full px-3 py-2 rounded-xl bg-navy-800 border border-ice-400/30 text-ice-50 text-sm" placeholder="NISN">
                 <input id="edit-name" value="${escHtml(st.name)}" class="w-full px-3 py-2 rounded-xl bg-navy-800 border border-ice-400/30 text-ice-50 text-sm" placeholder="Nama murid">
+                <input id="edit-wa" value="${escHtml(st.wa || '')}" inputmode="tel" class="w-full px-3 py-2 rounded-xl bg-navy-800 border border-ice-400/30 text-ice-50 text-sm" placeholder="No. WhatsApp orang tua (mis. 08123456789)">
                 <div class="flex justify-end gap-2"><button id="edit-cancel" class="px-4 py-2 rounded-xl text-xs font-bold bg-navy-800 text-ice-200 border border-ice-400/30">Batal</button>
                 <button id="edit-ok" class="px-4 py-2 rounded-xl text-xs font-extrabold bg-sky-500 text-navy-950">Simpan</button></div></div>`;
             document.body.appendChild(ov);
@@ -2396,7 +2398,7 @@
                     });
                     saveToStorage();
                 }
-                st.nisn = newNisn; st.name = newName;
+                st.nisn = newNisn; st.name = newName; st.wa = ov.querySelector('#edit-wa').value.replace(/[^\d+]/g, '');
                 saveStudentsToStorage();
                 ov.remove();
                 renderStudentsManagementTable();
@@ -2652,6 +2654,163 @@
         document.addEventListener('DOMContentLoaded', () => {
             setSyncStatus(window.FB ? 'Menunggu login Firebase…' : 'Mode lokal', !window.FB);
             if (window.FB) FB.onUser(u => { if (u) cloudSync(); });
+        });
+
+
+        // ==================== KIRIM STATUS HARIAN KE WHATSAPP ORANG TUA ====================
+        function waNumber(raw) {
+            let d = String(raw || '').replace(/\D/g, '');
+            if (d.startsWith('0')) d = '62' + d.slice(1);
+            else if (d.startsWith('8')) d = '62' + d;
+            return (d.startsWith('62') && d.length >= 10 && d.length <= 15) ? d : '';
+        }
+        const WA_TPL_KEY = 'absensi_kelas_8a_wa_templates_v1';
+        const WA_TPL_DEFAULT = {
+            hadir: "Bismillah\nSMP YPU Bandung:\nAnanda *{{nama_siswa}}* tiba di sekolah pukul {{jam}}, {{tanggal}}. Status: {{status}}.",
+            alfa: "Bismillah\nSMP YPU Bandung:\nHingga pesan ini dikirim, Ananda *{{nama_siswa}}* belum tercatat hadir dan belum ada kabar. Mohon konfirmasi.",
+            sakit: "Bismillah\nSMP YPU Bandung:\nAnanda *{{nama_siswa}}* tercatat tidak hadir pada {{tanggal}} karena *Sakit*.{{keterangan}}\nSemoga lekas sembuh.",
+            izin: "Bismillah\nSMP YPU Bandung:\nAnanda *{{nama_siswa}}* tercatat tidak hadir pada {{tanggal}} karena *Izin*.{{keterangan}}",
+            dispensasi: "Bismillah\nSMP YPU Bandung:\nAnanda *{{nama_siswa}}* tercatat *Dispensasi* (tidak mengikuti pelajaran) pada {{tanggal}}.{{keterangan}}"
+        };
+        const WA_TPL_LABEL = { hadir: 'Hadir (tepat waktu / terlambat)', alfa: 'Tidak hadir, belum ada kabar (Alfa)', sakit: 'Sakit', izin: 'Izin', dispensasi: 'Dispensasi' };
+        const LATE_AFTER_MIN = 6 * 60 + 45; // lewat 06:45 = terlambat
+        function getWaTemplates() {
+            let saved = {};
+            try { saved = JSON.parse(localStorage.getItem(WA_TPL_KEY) || '{}') || {}; } catch (e) {}
+            return { ...WA_TPL_DEFAULT, ...saved };
+        }
+        function entryTime(entry) {
+            const m = String(entry.note || '').match(/Masuk\s+(\d{1,2})[:.](\d{2})/);
+            return m ? { text: m[1].padStart(2, '0') + ':' + m[2], min: (+m[1]) * 60 + (+m[2]) } : null;
+        }
+        function hadirStatusText(entry) {
+            const t = entryTime(entry);
+            if (!t) return 'Hadir';
+            return t.min > LATE_AFTER_MIN ? 'Hadir namun Terlambat' : 'Hadir Tepat Waktu';
+        }
+        function buildWaMessage(st, entry, dateStr) {
+            const tpls = getWaTemplates();
+            const key = { Hadir: 'hadir', Alfa: 'alfa', Sakit: 'sakit', Izin: 'izin', Dispensasi: 'dispensasi' }[entry.status] || 'alfa';
+            const t = entryTime(entry);
+            let msg = tpls[key];
+            if (key === 'hadir' && !t) msg = msg.replace(/\s*pukul\s*\{\{jam\}\}/g, '');
+            const ket = entry.note && key !== 'hadir' && key !== 'alfa' ? `\nKeterangan: ${entry.note}` : '';
+            return msg.replace(/\{\{nama_siswa\}\}/g, st.name).replace(/\{\{jam\}\}/g, t ? t.text : '')
+                .replace(/\{\{tanggal\}\}/g, formatDateIndo(dateStr)).replace(/\{\{status\}\}/g, key === 'hadir' ? hadirStatusText(entry) : entry.status)
+                .replace(/\{\{keterangan\}\}/g, ket);
+        }
+        function openWaPanel() {
+            const dateStr = document.getElementById('attendance-date').value;
+            const rec = allAttendanceRecords[dateStr];
+            if (!rec || !rec.students) return showToast('Simpan absensi tanggal ini terlebih dahulu.', 'warning');
+            const ov = document.createElement('div');
+            ov.className = 'fixed inset-0 z-[100] flex items-center justify-center bg-navy-950/80 p-4';
+            const inp = 'w-full px-3 py-2 rounded-xl bg-navy-800 border border-ice-400/30 text-ice-50 text-xs';
+            const draw = () => {
+                const f = ov.querySelector('#wa-filter').value;
+                const rows = getActiveStudents().map(st => ({ st, e: rec.students[st.nisn] })).filter(r => {
+                    if (!r.e || !r.e.status) return false;
+                    if (f === 'all') return true;
+                    if (r.e.status !== 'Hadir') return true;
+                    return f === 'late' && hadirStatusText(r.e) === 'Hadir namun Terlambat';
+                });
+                const colors = { Hadir: 'text-emerald-300', Sakit: 'text-amber-300', Izin: 'text-sky-300', Dispensasi: 'text-violet-300', Alfa: 'text-rose-300' };
+                ov.querySelector('#wa-list').innerHTML = rows.length ? rows.map(({ st, e }) => {
+                    const num = waNumber(st.wa);
+                    const label = e.status === 'Hadir' ? hadirStatusText(e) + (entryTime(e) ? ' · ' + entryTime(e).text : '') : e.status;
+                    const act = num
+                        ? `<a href="https://wa.me/${num}?text=${encodeURIComponent(buildWaMessage(st, e, dateStr))}" target="_blank" rel="noopener" onclick="this.textContent='Terkirim ✓'" class="px-3 py-1.5 rounded-xl text-xs font-bold bg-emerald-500 text-navy-950 whitespace-nowrap">Kirim WA</a>`
+                        : `<button type="button" data-edit="${st.nisn}" class="px-3 py-1.5 rounded-xl text-xs font-bold bg-amber-500/20 text-amber-300 border border-amber-400/40 whitespace-nowrap">Isi No. WA</button>`;
+                    return `<div class="flex items-center justify-between gap-2 py-2 border-b border-ice-400/15"><div class="min-w-0"><p class="text-sm font-bold text-ice-50 truncate">${escHtml(st.name)}</p><p class="text-[11px] font-bold ${colors[e.status] || ''}">${label}</p></div>${act}</div>`;
+                }).join('') : '<p class="text-xs text-ice-300 py-4 text-center">Tidak ada murid pada filter ini.</p>';
+                ov.querySelectorAll('[data-edit]').forEach(b => b.onclick = () => { ov.remove(); editStudent(b.dataset.edit); });
+            };
+            ov.innerHTML = `<div class="w-full max-w-md max-h-[88vh] flex flex-col rounded-2xl p-5 bg-navy-900 border border-ice-400/30">
+                <h3 class="font-extrabold text-ice-50">Kirim ke WhatsApp Orang Tua</h3>
+                <p class="text-xs text-ice-300 mb-2">${formatDateIndo(dateStr)} &middot; WhatsApp terbuka dengan pesan siap kirim, Anda tinggal menekan Kirim.</p>
+                <select id="wa-filter" class="${inp} mb-2"><option value="late">Tidak hadir + terlambat</option><option value="absent">Tidak hadir saja</option><option value="all">Semua murid</option></select>
+                <div id="wa-list" class="overflow-y-auto flex-1 min-h-[80px]"></div>
+                <details class="mt-2"><summary class="text-xs font-bold text-sky-300 cursor-pointer">Atur template pesan</summary>
+                    <div class="space-y-2 mt-2">
+                        <select id="wa-tpl-key" class="${inp}">${Object.keys(WA_TPL_LABEL).map(k => `<option value="${k}">${WA_TPL_LABEL[k]}</option>`).join('')}</select>
+                        <textarea id="wa-tpl-text" rows="5" class="${inp}"></textarea>
+                        <p class="text-[10px] text-ice-300">Penanda: {{nama_siswa}} {{jam}} {{tanggal}} {{status}} {{keterangan}}. Hadir tepat waktu bila masuk sebelum/pukul 06.45, terlambat bila lewat 06.45.</p>
+                        <button type="button" id="wa-tpl-reset" class="px-3 py-1.5 rounded-xl text-xs font-bold bg-navy-800 text-ice-200 border border-ice-400/30">Kembalikan bawaan</button>
+                    </div></details>
+                <button type="button" id="wa-close" class="mt-3 px-4 py-2 rounded-xl text-xs font-bold bg-navy-800 text-ice-200 border border-ice-400/30">Tutup</button></div>`;
+            document.body.appendChild(ov);
+            const keySel = ov.querySelector('#wa-tpl-key'), txt = ov.querySelector('#wa-tpl-text');
+            const loadTpl = () => { txt.value = getWaTemplates()[keySel.value]; };
+            const saveTpl = () => {
+                let saved = {}; try { saved = JSON.parse(localStorage.getItem(WA_TPL_KEY) || '{}') || {}; } catch (e) {}
+                saved[keySel.value] = txt.value; try { localStorage.setItem(WA_TPL_KEY, JSON.stringify(saved)); } catch (e) {}
+                draw();
+            };
+            keySel.onchange = loadTpl; txt.oninput = saveTpl;
+            ov.querySelector('#wa-tpl-reset').onclick = () => { txt.value = WA_TPL_DEFAULT[keySel.value]; saveTpl(); };
+            ov.querySelector('#wa-filter').onchange = draw;
+            ov.querySelector('#wa-close').onclick = () => ov.remove();
+            loadTpl(); draw();
+        }
+        document.addEventListener('DOMContentLoaded', () => {
+            const anchor = document.getElementById('holiday-label');
+            if (anchor) anchor.insertAdjacentHTML('afterend', `<button type="button" onclick="openWaPanel()" class="px-3 py-1.5 rounded-xl text-xs font-bold bg-emerald-500/20 hover:bg-emerald-500/35 text-emerald-300 border border-emerald-400/40">Kirim WA Orang Tua</button>`);
+        });
+
+
+        // ==================== IMPOR ABSENSI DARI EXCEL (MESIN/WEBSITE ABSENSI) ====================
+        function normName(n) { return String(n || '').toLowerCase().replace(/[^a-z\s]/g, ' ').replace(/\s+/g, ' ').trim(); }
+        function nameKey(n) { return normName(n).split(' ').sort().join(' '); }
+        function importAttendanceExcel(input) {
+            const file = input.files && input.files[0];
+            input.value = '';
+            if (!file) return;
+            if (!window.XLSX) return showToast('Pustaka Excel belum termuat. Periksa koneksi internet.', 'error');
+            const reader = new FileReader();
+            reader.onload = e => {
+                try {
+                    const wb = XLSX.read(e.target.result, { type: 'array' });
+                    const rows = XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], { header: 1, raw: false, defval: '' });
+                    const hi = rows.findIndex(r => r.some(c => String(c).trim().toLowerCase() === 'nama'));
+                    if (hi < 0) return showToast('Kolom "Nama" tidak ditemukan di file ini.', 'error');
+                    const head = rows[hi].map(c => String(c).trim().toLowerCase());
+                    const col = n => head.indexOf(n);
+                    const iName = col('nama'), iPin = col('pin'), iIn = col('hadir'), iOut = col('pulang');
+                    const dm = file.name.match(/(\d{4}-\d{2}-\d{2})/);
+                    const dateStr = dm ? dm[1] : document.getElementById('attendance-date').value;
+                    const dateInput = document.getElementById('attendance-date');
+                    dateInput.value = dateStr;
+                    loadDateIntoDraft(dateStr);
+                    refreshHolidayUI();
+                    const active = getActiveStudents();
+                    let matched = 0, byPin = 0; const missing = []; const seen = new Set();
+                    rows.slice(hi + 1).forEach(r => {
+                        const nm = String(r[iName] || '').trim();
+                        if (!nm) return;
+                        const pin = iPin >= 0 ? String(r[iPin] || '').trim() : '';
+                        let st = pin ? active.find(x => x.pin && String(x.pin) === pin) : null;
+                        if (st) byPin++;
+                        if (!st) st = active.find(x => normName(x.name) === normName(nm)) || active.find(x => nameKey(x.name) === nameKey(nm));
+                        if (!st) return missing.push(nm);
+                        if (pin) st.pin = pin;
+                        const tin = iIn >= 0 ? String(r[iIn] || '').trim() : '';
+                        const tout = iOut >= 0 ? String(r[iOut] || '').trim() : '';
+                        currentDraft[st.nisn] = { status: 'Hadir', method: '', note: `Masuk ${tin || '-'} · Pulang ${tout && tout !== '-' ? tout : 'belum scan'}`, proofImage: '', proofName: '' };
+                        seen.add(st.nisn); matched++;
+                    });
+                    saveStudentsToStorage();
+                    renderStudentList(); updateDraftKPIs();
+                    const empty = active.filter(st => !seen.has(st.nisn)).length;
+                    let msg = `${matched} murid ditandai Hadir (${formatShortDateIndo(dateStr)}). ${empty} murid belum diisi: tandai Sakit/Izin/Alfa lalu Simpan.`;
+                    if (missing.length) msg += ` Tidak cocok: ${missing.join(', ')}.`;
+                    showToast(msg, missing.length ? 'warning' : 'success');
+                } catch (err) { console.error(err); showToast('Gagal membaca file Excel.', 'error'); }
+            };
+            reader.readAsArrayBuffer(file);
+        }
+        document.addEventListener('DOMContentLoaded', () => {
+            const anchor = document.getElementById('holiday-label');
+            if (anchor) anchor.insertAdjacentHTML('afterend', `<button type="button" onclick="document.getElementById('xlsx-file').click()" class="px-3 py-1.5 rounded-xl text-xs font-bold bg-sky-500/20 hover:bg-sky-500/35 text-sky-300 border border-sky-400/40">Impor Excel</button><input type="file" id="xlsx-file" accept=".xlsx,.xls,.csv" class="hidden" onchange="importAttendanceExcel(this)">`);
         });
 
 
