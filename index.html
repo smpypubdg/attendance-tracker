@@ -136,26 +136,30 @@
             background: #385eb0;
         }
     
-        /* ===== Menu samping (drawer) untuk layar HP/tablet ===== */
+        /* ===== Sidebar terkunci (fixed) yang bisa disembunyikan/ditampilkan ===== */
+        aside.app-sidebar {
+            position: fixed !important; top: 0; left: 0; bottom: 0; height: 100dvh; min-height: 0 !important;
+            width: 18rem; max-width: 85vw; overflow-y: auto; z-index: 60 !important;
+            transform: translateX(-100%); visibility: hidden;
+            transition: transform .28s ease, visibility 0s linear .28s;
+            border-right: 1px solid rgba(125,163,230,.25) !important; border-bottom: 0 !important;
+            box-shadow: 8px 0 32px rgba(0,0,0,.35);
+        }
+        body.menu-open aside.app-sidebar, body.sidebar-docked aside.app-sidebar { transform: translateX(0); visibility: visible; transition: transform .28s ease, visibility 0s; }
+        #menu-overlay { display: none; }
         @media (max-width: 1023.98px) {
-            aside.app-sidebar {
-                position: fixed !important; top: 0; left: 0; bottom: 0; height: 100dvh;
-                width: 18rem; max-width: 85vw; overflow-y: auto; z-index: 60 !important;
-                transform: translateX(-100%); visibility: hidden;
-                transition: transform .28s ease, visibility 0s linear .28s;
-                border-right: 1px solid rgba(125,163,230,.25) !important; border-bottom: 0 !important;
-                box-shadow: 8px 0 32px rgba(0,0,0,.45);
-            }
-            body.menu-open aside.app-sidebar { transform: translateX(0); visibility: visible; transition: transform .28s ease, visibility 0s; }
             aside.app-sidebar nav { grid-template-columns: 1fr !important; }
             aside.app-sidebar nav button { justify-content: flex-start !important; font-size: .875rem; }
             aside.app-sidebar .lg\:block { display: block !important; }
             body.menu-open { overflow: hidden; }
+            body.menu-open #menu-overlay { display: block; }
         }
-        #menu-overlay { display: none; }
-        body.menu-open #menu-overlay { display: block; }
-        @media (min-width: 1024px) { #menu-overlay, #mobile-bar { display: none !important; } }
-</style>
+        @media (min-width: 1024px) {
+            #menu-overlay, #mobile-bar { display: none !important; }
+            body { transition: padding-left .28s ease; }
+            body.sidebar-docked { padding-left: 18rem; }
+        }
+    </style>
 </head>
 <body class="font-sans min-h-screen flex flex-col lg:flex-row antialiased selection:bg-sky-500 selection:text-navy-950">
 
@@ -2876,12 +2880,19 @@
         });
 
 
-        // ==================== MENU SAMPING HP ====================
+        // ==================== MENU SAMPING (HP: laci, laptop: bisa disembunyikan) ====================
+        const SIDEBAR_KEY = 'absensi_kelas_8a_sidebar_v1';
+        const ICON_OPEN = '<path d="M4 6h16M4 12h16M4 18h16"/>', ICON_CLOSE = '<path d="M6 6l12 12M18 6L6 18"/>';
+        function isDesktop() { return window.innerWidth >= 1024; }
+        function menuIsOpen() { return document.body.classList.contains(isDesktop() ? 'sidebar-docked' : 'menu-open'); }
         function setMenu(open) {
-            document.body.classList.toggle('menu-open', open);
-            const t = document.getElementById('menu-toggle'), ic = document.getElementById('menu-icon');
-            if (t) { t.setAttribute('aria-expanded', open); t.setAttribute('aria-label', open ? 'Tutup menu' : 'Buka menu'); }
-            if (ic) ic.innerHTML = open ? '<path d="M6 6l12 12M18 6L6 18"/>' : '<path d="M4 6h16M4 12h16M4 18h16"/>';
+            const desk = isDesktop();
+            document.body.classList.toggle(desk ? 'sidebar-docked' : 'menu-open', open);
+            if (desk) { try { localStorage.setItem(SIDEBAR_KEY, open ? '1' : '0'); } catch (e) {} }
+            document.querySelectorAll('.menu-toggle-btn').forEach(t => {
+                t.setAttribute('aria-expanded', open); t.setAttribute('aria-label', open ? 'Sembunyikan menu' : 'Tampilkan menu');
+                const ic = t.querySelector('svg'); if (ic) ic.innerHTML = open ? ICON_CLOSE : ICON_OPEN;
+            });
         }
         (function () {
             const orig = switchView;
@@ -2889,20 +2900,29 @@
                 const r = orig.apply(this, arguments);
                 const tt = document.getElementById('topbar-title'), mt = document.getElementById('mobile-title');
                 if (tt && mt) mt.textContent = tt.textContent.replace(/\s*—.*$/, '') || mt.textContent;
-                setMenu(false);
-                window.scrollTo({ top: 0 });
+                if (!isDesktop()) { setMenu(false); window.scrollTo({ top: 0 }); }
                 return r;
             };
         })();
         document.addEventListener('DOMContentLoaded', () => {
-            document.getElementById('menu-toggle').onclick = () => setMenu(!document.body.classList.contains('menu-open'));
+            const mobBtn = document.getElementById('menu-toggle');
+            mobBtn.classList.add('menu-toggle-btn');
+            // tombol di header laptop
+            const logo = document.getElementById('topbar-logo-img');
+            if (logo) logo.insertAdjacentHTML('beforebegin', `<button type="button" aria-controls="app-sidebar" class="menu-toggle-btn w-10 h-10 shrink-0 flex items-center justify-center rounded-xl bg-navy-800 border border-ice-400/30 text-ice-50 hover:bg-navy-700"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"></svg></button>`);
+            document.querySelectorAll('.menu-toggle-btn').forEach(b => b.onclick = () => setMenu(!menuIsOpen()));
             document.getElementById('menu-overlay').onclick = () => setMenu(false);
-            document.addEventListener('keydown', e => { if (e.key === 'Escape') setMenu(false); });
-            window.addEventListener('resize', () => { if (window.innerWidth >= 1024) setMenu(false); });
+            document.addEventListener('keydown', e => { if (e.key === 'Escape' && !isDesktop()) setMenu(false); });
+            const applyState = () => {
+                if (isDesktop()) { document.body.classList.remove('menu-open'); let v = '1'; try { v = localStorage.getItem(SIDEBAR_KEY) || '1'; } catch (e) {} setMenu(v === '1'); }
+                else { document.body.classList.remove('sidebar-docked'); setMenu(false); }
+            };
+            applyState();
+            let wasDesk = isDesktop();
+            window.addEventListener('resize', () => { if (isDesktop() !== wasDesk) { wasDesk = isDesktop(); applyState(); } });
             const tt = document.getElementById('topbar-title'), mt = document.getElementById('mobile-title');
             if (tt && mt) mt.textContent = tt.textContent.replace(/\s*—.*$/, '') || mt.textContent;
         });
-
 
         function showToast(message, type = 'info') {
             const container = document.getElementById('toast-container');
