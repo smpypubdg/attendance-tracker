@@ -23,6 +23,7 @@
     <script type="module">
         import { initializeApp } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-app.js";
         import { getFirestore, doc, setDoc, getDoc, getDocs, deleteDoc, collection } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js";
+        import { getFunctions, httpsCallable } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-functions.js";
         import { getAuth, signInWithEmailAndPassword, signOut, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-auth.js";
         const app = initializeApp({
             apiKey: "AIzaSyAZXWSjBRhq_fvrtdkav8C0OUbZ1oZJLdM",
@@ -32,9 +33,10 @@
             messagingSenderId: "892408846266",
             appId: "1:892408846266:web:c7a621e6a7d04b7970ef83"
         });
-        const db = getFirestore(app), auth = getAuth(app);
+        const db = getFirestore(app), auth = getAuth(app), fns = getFunctions(app, "asia-southeast2");
         window.FB = {
             user: () => auth.currentUser,
+            sendWA: items => httpsCallable(fns, "kirimWA")({ items }),
             login: (e, p) => signInWithEmailAndPassword(auth, e, p),
             logout: () => signOut(auth),
             onUser: cb => onAuthStateChanged(auth, cb),
@@ -133,7 +135,27 @@
         ::-webkit-scrollbar-thumb:hover {
             background: #385eb0;
         }
-    </style>
+    
+        /* ===== Menu samping (drawer) untuk layar HP/tablet ===== */
+        @media (max-width: 1023.98px) {
+            aside.app-sidebar {
+                position: fixed !important; top: 0; left: 0; bottom: 0; height: 100dvh;
+                width: 18rem; max-width: 85vw; overflow-y: auto; z-index: 60 !important;
+                transform: translateX(-100%); visibility: hidden;
+                transition: transform .28s ease, visibility 0s linear .28s;
+                border-right: 1px solid rgba(125,163,230,.25) !important; border-bottom: 0 !important;
+                box-shadow: 8px 0 32px rgba(0,0,0,.45);
+            }
+            body.menu-open aside.app-sidebar { transform: translateX(0); visibility: visible; transition: transform .28s ease, visibility 0s; }
+            aside.app-sidebar nav { grid-template-columns: 1fr !important; }
+            aside.app-sidebar nav button { justify-content: flex-start !important; font-size: .875rem; }
+            aside.app-sidebar .lg\:block { display: block !important; }
+            body.menu-open { overflow: hidden; }
+        }
+        #menu-overlay { display: none; }
+        body.menu-open #menu-overlay { display: block; }
+        @media (min-width: 1024px) { #menu-overlay, #mobile-bar { display: none !important; } }
+</style>
 </head>
 <body class="font-sans min-h-screen flex flex-col lg:flex-row antialiased selection:bg-sky-500 selection:text-navy-950">
 
@@ -166,7 +188,19 @@
     </div>
 
     <!-- ==================== SIDEBAR NAVIGASI (4 MENU UTAMA) ==================== -->
-    <aside class="lg:w-72 lg:min-h-screen shrink-0 bg-gradient-to-b from-navy-850 via-navy-900 to-navy-950 border-b lg:border-b-0 lg:border-r border-ice-400/25 flex flex-col justify-between sticky top-0 z-30 shadow-xl">
+    <!-- Bar atas khusus HP -->
+    <div id="mobile-bar" class="sticky top-0 z-40 flex items-center gap-3 px-4 py-3 bg-navy-900/95 backdrop-blur-md border-b border-ice-400/25">
+        <button type="button" id="menu-toggle" aria-label="Buka menu" aria-expanded="false" aria-controls="app-sidebar" class="w-10 h-10 shrink-0 flex items-center justify-center rounded-xl bg-navy-800 border border-ice-400/30 text-ice-50">
+            <svg id="menu-icon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M4 6h16M4 12h16M4 18h16"/></svg>
+        </button>
+        <img id="mobile-logo-img" alt="Logo YPU" class="w-9 h-9 object-contain shrink-0">
+        <div class="min-w-0">
+            <p class="text-[10px] font-bold uppercase tracking-wider text-sky-300 leading-none">Kelas VIII A</p>
+            <p id="mobile-title" class="text-sm font-extrabold text-ice-50 truncate mt-1">Dashboard Kehadiran</p>
+        </div>
+    </div>
+    <div id="menu-overlay" class="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm"></div>
+    <aside id="app-sidebar" class="app-sidebar lg:w-72 lg:min-h-screen shrink-0 bg-gradient-to-b from-navy-850 via-navy-900 to-navy-950 border-b lg:border-b-0 lg:border-r border-ice-400/25 flex flex-col justify-between sticky top-0 z-30 shadow-xl">
         <div class="p-4 lg:p-6 space-y-5">
             <!-- Header Logo SMP YPU Bandung -->
             <div class="flex items-center justify-between lg:justify-start gap-3.5">
@@ -944,7 +978,7 @@
 
         // Memasang logo SMP YPU Bandung pada header, banner, laporan & favicon
         function setupBrandLogosAndFavicon() {
-            ['sidebar-logo-img', 'topbar-logo-img', 'home-banner-logo', 'report-logo-img'].forEach(id => {
+            ['sidebar-logo-img', 'topbar-logo-img', 'mobile-logo-img', 'home-banner-logo', 'report-logo-img'].forEach(id => {
                 const el = document.getElementById(id);
                 if (el) el.src = YPU_LOGO_DATA_URL;
             });
@@ -2664,6 +2698,16 @@
             else if (d.startsWith('8')) d = '62' + d;
             return (d.startsWith('62') && d.length >= 10 && d.length <= 15) ? d : '';
         }
+        // ==================== KIRIM OTOMATIS (FONNTE via Cloud Functions) ====================
+        const WA_SENT_KEY = 'absensi_kelas_8a_wa_sent_v1';
+        function waSentMap() { try { return JSON.parse(localStorage.getItem(WA_SENT_KEY) || '{}') || {}; } catch (e) { return {}; } }
+        function waIsSent(dateStr, st, e) { return (waSentMap()[dateStr] || []).includes(st.nisn + '|' + e.status); }
+        function waMarkSent(dateStr, nisn, status) {
+            const m = waSentMap(); (m[dateStr] = m[dateStr] || []);
+            if (!m[dateStr].includes(nisn + '|' + status)) m[dateStr].push(nisn + '|' + status);
+            try { localStorage.setItem(WA_SENT_KEY, JSON.stringify(m)); } catch (err) {}
+        }
+
         const WA_TPL_KEY = 'absensi_kelas_8a_wa_templates_v1';
         const WA_TPL_DEFAULT = {
             hadir: "Bismillah\nSMP YPU Bandung:\nAnanda *{{nama_siswa}}* tiba di sekolah pukul {{jam}}, {{tanggal}}. Status: {{status}}.",
@@ -2715,11 +2759,12 @@
                     return f === 'late' && hadirStatusText(r.e) === 'Hadir namun Terlambat';
                 });
                 const colors = { Hadir: 'text-emerald-300', Sakit: 'text-amber-300', Izin: 'text-sky-300', Dispensasi: 'text-violet-300', Alfa: 'text-rose-300' };
+                ov._rows = rows;
                 ov.querySelector('#wa-list').innerHTML = rows.length ? rows.map(({ st, e }) => {
                     const num = waNumber(st.wa);
                     const label = e.status === 'Hadir' ? hadirStatusText(e) + (entryTime(e) ? ' · ' + entryTime(e).text : '') : e.status;
-                    const act = num
-                        ? `<a href="https://wa.me/${num}?text=${encodeURIComponent(buildWaMessage(st, e, dateStr))}" target="_blank" rel="noopener" onclick="this.textContent='Terkirim ✓'" class="px-3 py-1.5 rounded-xl text-xs font-bold bg-emerald-500 text-navy-950 whitespace-nowrap">Kirim WA</a>`
+                    const act = waIsSent(dateStr, st, e) ? '<span class="text-xs font-bold text-emerald-300 whitespace-nowrap">Terkirim ✓</span>' : num
+                        ? `<a href="https://wa.me/${num}?text=${encodeURIComponent(buildWaMessage(st, e, dateStr))}" target="_blank" rel="noopener" onclick="waMarkSent('${dateStr}','${st.nisn}','${e.status}'); this.textContent='Terkirim ✓'" class="px-3 py-1.5 rounded-xl text-xs font-bold bg-emerald-500 text-navy-950 whitespace-nowrap">Kirim WA</a>`
                         : `<button type="button" data-edit="${st.nisn}" class="px-3 py-1.5 rounded-xl text-xs font-bold bg-amber-500/20 text-amber-300 border border-amber-400/40 whitespace-nowrap">Isi No. WA</button>`;
                     return `<div class="flex items-center justify-between gap-2 py-2 border-b border-ice-400/15"><div class="min-w-0"><p class="text-sm font-bold text-ice-50 truncate">${escHtml(st.name)}</p><p class="text-[11px] font-bold ${colors[e.status] || ''}">${label}</p></div>${act}</div>`;
                 }).join('') : '<p class="text-xs text-ice-300 py-4 text-center">Tidak ada murid pada filter ini.</p>';
@@ -2737,7 +2782,8 @@
                         <p class="text-[10px] text-ice-300">Penanda: {{nama_siswa}} {{jam}} {{tanggal}} {{status}} {{keterangan}}. Hadir tepat waktu bila masuk sebelum/pukul 06.45, terlambat bila lewat 06.45.</p>
                         <button type="button" id="wa-tpl-reset" class="px-3 py-1.5 rounded-xl text-xs font-bold bg-navy-800 text-ice-200 border border-ice-400/30">Kembalikan bawaan</button>
                     </div></details>
-                <button type="button" id="wa-close" class="mt-3 px-4 py-2 rounded-xl text-xs font-bold bg-navy-800 text-ice-200 border border-ice-400/30">Tutup</button></div>`;
+                <button type="button" id="wa-auto" class="mt-3 w-full px-4 py-2.5 rounded-xl text-xs font-extrabold bg-gradient-to-r from-emerald-500 to-teal-500 text-navy-950">Kirim Otomatis ke Semua di Daftar (Fonnte)</button>
+                <button type="button" id="wa-close" class="mt-2 px-4 py-2 rounded-xl text-xs font-bold bg-navy-800 text-ice-200 border border-ice-400/30">Tutup</button></div>`;
             document.body.appendChild(ov);
             const keySel = ov.querySelector('#wa-tpl-key'), txt = ov.querySelector('#wa-tpl-text');
             const loadTpl = () => { txt.value = getWaTemplates()[keySel.value]; };
@@ -2749,6 +2795,22 @@
             keySel.onchange = loadTpl; txt.oninput = saveTpl;
             ov.querySelector('#wa-tpl-reset').onclick = () => { txt.value = WA_TPL_DEFAULT[keySel.value]; saveTpl(); };
             ov.querySelector('#wa-filter').onchange = draw;
+            ov.querySelector('#wa-auto').onclick = () => {
+                const todo = (ov._rows || []).filter(({ st, e }) => waNumber(st.wa) && !waIsSent(dateStr, st, e));
+                if (!todo.length) return showToast('Tidak ada pesan yang perlu dikirim (nomor kosong atau sudah terkirim).', 'warning');
+                if (!window.FB || !FB.user()) return showToast('Login Firebase diperlukan untuk pengiriman otomatis.', 'error');
+                showConfirmModal('Kirim Otomatis?', `${todo.length} pesan WhatsApp akan dikirim lewat Fonnte dengan jeda 5-10 detik antar pesan. Lanjutkan?`, async () => {
+                    const btn = ov.querySelector('#wa-auto'); btn.disabled = true; btn.textContent = 'Mengirim…';
+                    try {
+                        const res = await FB.sendWA(todo.map(({ st, e }) => ({ target: waNumber(st.wa), message: buildWaMessage(st, e, dateStr) })));
+                        if (res.data && res.data.ok) {
+                            todo.forEach(({ st, e }) => waMarkSent(dateStr, st.nisn, e.status));
+                            draw(); showToast(`${todo.length} pesan masuk antrean Fonnte dan akan terkirim bertahap.`, 'success');
+                        } else showToast('Fonnte menolak: ' + ((res.data && res.data.reason) || 'tidak diketahui'), 'error');
+                    } catch (err) { console.error(err); showToast('Gagal mengirim: ' + (err.message || err.code), 'error'); }
+                    btn.disabled = false; btn.textContent = 'Kirim Otomatis ke Semua di Daftar (Fonnte)';
+                });
+            };
             ov.querySelector('#wa-close').onclick = () => ov.remove();
             loadTpl(); draw();
         }
@@ -2811,6 +2873,34 @@
         document.addEventListener('DOMContentLoaded', () => {
             const anchor = document.getElementById('holiday-label');
             if (anchor) anchor.insertAdjacentHTML('afterend', `<button type="button" onclick="document.getElementById('xlsx-file').click()" class="px-3 py-1.5 rounded-xl text-xs font-bold bg-sky-500/20 hover:bg-sky-500/35 text-sky-300 border border-sky-400/40">Impor Excel</button><input type="file" id="xlsx-file" accept=".xlsx,.xls,.csv" class="hidden" onchange="importAttendanceExcel(this)">`);
+        });
+
+
+        // ==================== MENU SAMPING HP ====================
+        function setMenu(open) {
+            document.body.classList.toggle('menu-open', open);
+            const t = document.getElementById('menu-toggle'), ic = document.getElementById('menu-icon');
+            if (t) { t.setAttribute('aria-expanded', open); t.setAttribute('aria-label', open ? 'Tutup menu' : 'Buka menu'); }
+            if (ic) ic.innerHTML = open ? '<path d="M6 6l12 12M18 6L6 18"/>' : '<path d="M4 6h16M4 12h16M4 18h16"/>';
+        }
+        (function () {
+            const orig = switchView;
+            switchView = function () {
+                const r = orig.apply(this, arguments);
+                const tt = document.getElementById('topbar-title'), mt = document.getElementById('mobile-title');
+                if (tt && mt) mt.textContent = tt.textContent.replace(/\s*—.*$/, '') || mt.textContent;
+                setMenu(false);
+                window.scrollTo({ top: 0 });
+                return r;
+            };
+        })();
+        document.addEventListener('DOMContentLoaded', () => {
+            document.getElementById('menu-toggle').onclick = () => setMenu(!document.body.classList.contains('menu-open'));
+            document.getElementById('menu-overlay').onclick = () => setMenu(false);
+            document.addEventListener('keydown', e => { if (e.key === 'Escape') setMenu(false); });
+            window.addEventListener('resize', () => { if (window.innerWidth >= 1024) setMenu(false); });
+            const tt = document.getElementById('topbar-title'), mt = document.getElementById('mobile-title');
+            if (tt && mt) mt.textContent = tt.textContent.replace(/\s*—.*$/, '') || mt.textContent;
         });
 
 
