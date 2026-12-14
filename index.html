@@ -159,6 +159,18 @@
             body { transition: padding-left .28s ease; }
             body.sidebar-docked { padding-left: 18rem; }
         }
+    
+        /* ===== Rekap format matriks bulanan (seperti buku absen) ===== */
+        .mx-scroll { overflow-x: auto; }
+        .mx { border-collapse: collapse; width: 100%; min-width: 980px; font-size: 11px; }
+        .mx th, .mx td { border: 1px solid rgba(125,163,230,.4); text-align: center; padding: 3px 0; min-width: 24px; }
+        .mx th { background: #1e3a6e; color: #e0ecff; font-weight: 800; }
+        .mx td.nm { text-align: left; padding: 3px 8px; white-space: nowrap; min-width: 190px; color: #e0ecff; font-weight: 600; }
+        .mx td.off { background: rgba(125,163,230,.16); }
+        .mx td.hol { background: linear-gradient(to right, transparent calc(50% - 1px), #ef4444 calc(50% - 1px), #ef4444 calc(50% + 1px), transparent calc(50% + 1px)), rgba(239,68,68,.3); border-top-color: rgba(239,68,68,.3); border-bottom-color: rgba(239,68,68,.3); }
+        .mx th.hol { background: #dc2626; color: #fff; }
+        .mx td.sy { font-weight: 800; font-size: 12px; }
+        .mx .s-H { color: #6ee7b7; } .mx .s-S { color: #fcd34d; } .mx .s-I { color: #67e8f9; } .mx .s-A { color: #fda4af; } .mx .s-D { color: #c4b5fd; }
     </style>
 </head>
 <body class="font-sans min-h-screen flex flex-col lg:flex-row antialiased selection:bg-sky-500 selection:text-navy-950">
@@ -1914,7 +1926,7 @@
         function computeRecapData() {
             const range = getActiveFilterRange();
             const matchingDates = Object.keys(allAttendanceRecords)
-                .filter(dateKey => range.start && range.end && dateKey >= range.start && dateKey <= range.end && !holidays[dateKey])
+                .filter(dateKey => range.start && range.end && dateKey >= range.start && dateKey <= range.end && !holidayLabel(dateKey))
                 .sort();
 
             let summaryPerStudent = studentsList.map((st, idx) => {
@@ -2128,8 +2140,18 @@
                             #recap-export-area [class*="text-amber"], #recap-export-area [class*="text-yellow"] { color: #b45309 !important; }
                             #recap-export-area [class*="text-rose"], #recap-export-area [class*="text-red"] { color: #be123c !important; }
                             #recap-export-area [class*="border"] { border-color: #cbd5e1 !important; }
+                            #recap-export-area .mx th { background: #d1d5db !important; color: #000 !important; }
+                            #recap-export-area .mx td { background: #fff !important; color: #000 !important; border-color: #111 !important; }
+                            #recap-export-area .mx th { border-color: #111 !important; }
+                            #recap-export-area .mx td.off { background: #e5e7eb !important; }
+                            #recap-export-area .mx td.hol { background: linear-gradient(to right, transparent calc(50% - 1px), #b91c1c calc(50% - 1px), #b91c1c calc(50% + 1px), transparent calc(50% + 1px)), #fecaca !important; border-top-color: #fecaca !important; border-bottom-color: #fecaca !important; }
+                            #recap-export-area .mx th.hol { background: #dc2626 !important; color: #fff !important; }
+                            #recap-export-area .mx .s-S { color: #b45309 !important; } #recap-export-area .mx .s-I { color: #0e7490 !important; }
+                            #recap-export-area .mx .s-A { color: #be123c !important; } #recap-export-area .mx .s-D { color: #6d28d9 !important; } #recap-export-area .mx .s-H { color: #000 !important; }
+                            .mx-scroll { overflow: visible !important; }
                         `;
                         d.head.appendChild(st);
+                        if (recapFormat === 'matrix') { const el = d.getElementById('recap-export-area'); el.style.width = '1180px'; el.style.maxWidth = 'none'; }
                     },
                     scale: 2,
                     useCORS: true,
@@ -2448,11 +2470,8 @@
 
         // Hari libur & validasi tanggal
         function holidayInfoText(dateStr) {
-            const [y, m, d] = dateStr.split('-').map(Number);
-            const dow = new Date(y, m - 1, d).getDay();
             if (holidays[dateStr]) return `Libur: ${holidays[dateStr]}`;
-            if (dow === 0 || dow === 6) return 'Akhir pekan';
-            return '';
+            return holidayLabel(dateStr);
         }
         function refreshHolidayUI() {
             const dateStr = document.getElementById('attendance-date').value;
@@ -2923,6 +2942,133 @@
             const tt = document.getElementById('topbar-title'), mt = document.getElementById('mobile-title');
             if (tt && mt) mt.textContent = tt.textContent.replace(/\s*—.*$/, '') || mt.textContent;
         });
+
+        // ==================== LIBUR OTOMATIS (Sabtu, Minggu, Libur Nasional) ====================
+        // Sumber: SKB 3 Menteri Libur Nasional 2026 dan 2027 (cuti bersama tidak ikut otomatis).
+        // Tambah tahun berikutnya di daftar ini; tanggal lain bisa ditandai manual lewat tombol "Tandai Libur".
+        const NATIONAL_HOLIDAYS = {"2026-01-01": "Tahun Baru 2026 Masehi", "2026-01-16": "Isra Mi'raj Nabi Muhammad SAW", "2026-02-17": "Tahun Baru Imlek 2577", "2026-03-19": "Hari Suci Nyepi", "2026-03-21": "Idul Fitri 1447 H", "2026-03-22": "Idul Fitri 1447 H", "2026-04-03": "Wafat Yesus Kristus", "2026-04-05": "Paskah", "2026-05-01": "Hari Buruh Internasional", "2026-05-14": "Kenaikan Yesus Kristus", "2026-05-27": "Idul Adha 1447 H", "2026-05-31": "Hari Raya Waisak", "2026-06-01": "Hari Lahir Pancasila", "2026-06-16": "Tahun Baru Islam 1448 H", "2026-08-17": "Proklamasi Kemerdekaan RI", "2026-08-25": "Maulid Nabi Muhammad SAW", "2026-12-25": "Hari Raya Natal", "2027-01-01": "Tahun Baru 2027 Masehi", "2027-01-05": "Isra Mi'raj Nabi Muhammad SAW", "2027-02-06": "Tahun Baru Imlek 2578", "2027-03-08": "Hari Suci Nyepi", "2027-03-10": "Idul Fitri 1448 H", "2027-03-11": "Idul Fitri 1448 H", "2027-03-26": "Wafat Yesus Kristus", "2027-03-28": "Paskah", "2027-05-01": "Hari Buruh Internasional", "2027-05-06": "Kenaikan Yesus Kristus", "2027-05-17": "Idul Adha 1448 H", "2027-05-20": "Hari Raya Waisak", "2027-06-01": "Hari Lahir Pancasila", "2027-06-06": "Tahun Baru Islam 1449 H", "2027-08-15": "Maulid Nabi Muhammad SAW", "2027-08-17": "Proklamasi Kemerdekaan RI", "2027-12-25": "Hari Raya Natal"};
+        function holidayLabel(ds) {
+            if (holidays[ds]) return holidays[ds];
+            const rec = allAttendanceRecords[ds];
+            if (rec && rec.students && Object.keys(rec.students).length) return ''; // sudah ada absensi tersimpan = hari masuk
+            if (NATIONAL_HOLIDAYS[ds]) return 'Libur Nasional: ' + NATIONAL_HOLIDAYS[ds];
+            const [y, m, d] = ds.split('-').map(Number);
+            const w = new Date(y, m - 1, d).getDay();
+            return (w === 0 || w === 6) ? 'Akhir pekan' : '';
+        }
+
+        // ==================== REKAP FORMAT MATRIKS BULANAN ====================
+        const RECAP_FMT_KEY = 'absensi_kelas_8a_recap_format';
+        let recapFormat = 'summary';
+        try { recapFormat = localStorage.getItem(RECAP_FMT_KEY) === 'matrix' ? 'matrix' : 'summary'; } catch (e) {}
+        const MX_SYM = { Hadir: ['·', 'H'], Sakit: ['S', 'S'], Izin: ['I', 'I'], Alfa: ['A', 'A'], Dispensasi: ['D', 'D'] };
+        const MX_MONTHS = ['JANUARI', 'FEBRUARI', 'MARET', 'APRIL', 'MEI', 'JUNI', 'JULI', 'AGUSTUS', 'SEPTEMBER', 'OKTOBER', 'NOVEMBER', 'DESEMBER'];
+        function buildMatrix() {
+            const { range, summaryPerStudent } = computeRecapData();
+            const ref = range.start || getTodayDateString();
+            const y = +ref.slice(0, 4), m = +ref.slice(5, 7);
+            const dim = new Date(y, m, 0).getDate();
+            const rows = summaryPerStudent.map(r => ({
+                no: r.no, name: r.name,
+                cells: Array.from({ length: 31 }, (_, i) => {
+                    const d = i + 1;
+                    if (d > dim) return { sym: '', off: true, cls: '' };
+                    const ds = `${y}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+                    if (range.start && (ds < range.start || ds > range.end)) return { sym: '', off: true, cls: '' };
+                    if (holidayLabel(ds)) return { sym: '', off: false, hol: true, cls: '' };
+                    const entry = allAttendanceRecords[ds]?.students?.[r.nisn];
+                    const dow = new Date(y, m - 1, d).getDay();
+                    if (entry && entry.status && MX_SYM[entry.status] && !holidayLabel(ds)) return { sym: MX_SYM[entry.status][0], off: false, cls: 's-' + MX_SYM[entry.status][1] };
+                    return { sym: '', off: !!holidays[ds] || dow === 0 || dow === 6, cls: '' };
+                })
+            }));
+            const holCols = Array.from({ length: 31 }, (_, i) => {
+                const ds = `${y}-${String(m).padStart(2, '0')}-${String(i + 1).padStart(2, '0')}`;
+                return i + 1 <= dim && !!holidayLabel(ds) && !(range.start && (ds < range.start || ds > range.end));
+            });
+            return { y, m, label: `${MX_MONTHS[m - 1]} ${y}`, rows, holCols };
+        }
+        function renderMatrix() {
+            const chart = document.getElementById('recap-chart-summary').closest('.bg-navy-850');
+            const tableWrap = document.getElementById('recap-table-body').closest('table').parentElement;
+            let wrap = document.getElementById('recap-matrix-wrap');
+            if (!wrap) { wrap = document.createElement('div'); wrap.id = 'recap-matrix-wrap'; chart.insertAdjacentElement('beforebegin', wrap); }
+            const mx = recapFormat === 'matrix';
+            wrap.style.display = mx ? '' : 'none'; chart.style.display = mx ? 'none' : ''; tableWrap.style.display = mx ? 'none' : '';
+            document.querySelectorAll('[data-rfmt]').forEach(b => {
+                const on = b.dataset.rfmt === recapFormat;
+                b.className = 'px-4 py-2 rounded-xl text-xs font-bold transition ' + (on ? 'bg-gradient-to-r from-sky-600 to-blue-600 text-white' : 'bg-navy-800 text-ice-200 border border-ice-400/30');
+            });
+            if (!mx) return;
+            const d = buildMatrix();
+            const head2 = Array.from({ length: 31 }, (_, i) => `<th class="${d.holCols[i] ? 'hol' : ''}">${i + 1}</th>`).join('');
+            const body = d.rows.length ? d.rows.map(r => `<tr><td>${r.no}</td><td class="nm">${escHtml(r.name)}</td>${r.cells.map(c => `<td class="${c.hol ? 'hol' : c.off ? 'off' : ''} ${c.cls} ${c.sym ? 'sy' : ''}">${c.sym}</td>`).join('')}</tr>`).join('') : '<tr><td colspan="33" style="padding:16px">Belum ada data pada periode ini.</td></tr>';
+            wrap.innerHTML = `<div class="mx-scroll"><table class="mx"><thead><tr><th rowspan="2" style="width:34px">NO</th><th rowspan="2">NAMA SISWA</th><th colspan="31">BULAN ${d.label}</th></tr><tr>${head2}</tr></thead><tbody>${body}</tbody></table></div>
+                <p class="text-[11px] text-ice-200 mt-3 leading-relaxed"><b>Keterangan:</b> &nbsp;<b>·</b> Hadir &nbsp;|&nbsp; <b>S</b> Sakit &nbsp;|&nbsp; <b>I</b> Izin &nbsp;|&nbsp; <b>A</b> Alfa / tanpa keterangan &nbsp;|&nbsp; <b>D</b> Dispensasi &nbsp;|&nbsp; <b style="color:#f87171">kolom merah bergaris tengah: libur (Sabtu, Minggu, libur nasional, atau ditandai manual)</b> &nbsp;|&nbsp; kolom abu-abu: di luar periode</p>`;
+        }
+        function setRecapFormat(f) {
+            recapFormat = f;
+            try { localStorage.setItem(RECAP_FMT_KEY, f); } catch (e) {}
+            renderMatrix();
+        }
+        (function () {
+            const o = renderRecap;
+            renderRecap = function () { const r = o.apply(this, arguments); try { renderMatrix(); } catch (e) { console.error(e); } return r; };
+            const op = exportToPDF;
+            exportToPDF = function () { return recapFormat === 'matrix' ? exportMatrixPDF() : op.apply(this, arguments); };
+        })();
+        function exportMatrixPDF() {
+            const { jsPDF } = window.jspdf;
+            const doc = new jsPDF({ orientation: 'landscape', unit: 'mm', format: 'a4' });
+            const d = buildMatrix();
+            const { range } = computeRecapData();
+            if (resolvedLogoDataUrl && resolvedLogoDataUrl.startsWith('data:image/png')) { try { doc.addImage(resolvedLogoDataUrl, 'PNG', 10, 7, 16, 16); } catch (e) {} }
+            doc.setTextColor(0); doc.setFont('helvetica', 'bold'); doc.setFontSize(12);
+            doc.text('DAFTAR HADIR MURID — SMP YPU BANDUNG', 30, 13);
+            doc.setFont('helvetica', 'normal'); doc.setFontSize(9);
+            doc.text(`Kelas VIII A  |  Periode: ${range.label}  |  Dicetak: ${formatDateIndo(getTodayDateString())}`, 30, 19);
+            const head = [[{ content: 'NO', rowSpan: 2 }, { content: 'NAMA SISWA', rowSpan: 2 }, { content: 'BULAN ' + d.label, colSpan: 31 }], Array.from({ length: 31 }, (_, i) => String(i + 1))];
+            const body = d.rows.map(r => [String(r.no), r.name, ...r.cells.map(c => c.sym)]);
+            doc.autoTable({
+                head, body, startY: 26, theme: 'grid',
+                margin: { left: 8, right: 8 },
+                styles: { font: 'helvetica', fontSize: 6.5, cellPadding: 0.9, halign: 'center', valign: 'middle', lineColor: [0, 0, 0], lineWidth: 0.1, textColor: [0, 0, 0] },
+                headStyles: { fillColor: [209, 213, 219], textColor: [0, 0, 0], fontStyle: 'bold' },
+                columnStyles: Object.assign({ 0: { cellWidth: 8 }, 1: { cellWidth: 52, halign: 'left' } }, Object.fromEntries(Array.from({ length: 31 }, (_, i) => [i + 2, { cellWidth: 6.1 }]))),
+                didDrawCell: data => {
+                    if (data.section === 'body' && data.column.index >= 2 && d.rows[data.row.index].cells[data.column.index - 2].hol) {
+                        doc.setDrawColor(185, 28, 28); doc.setLineWidth(0.35);
+                        const x = data.cell.x + data.cell.width / 2;
+                        doc.line(x, data.cell.y, x, data.cell.y + data.cell.height);
+                    }
+                },
+                didParseCell: data => {
+                    if (data.section === 'head' && data.row.index === 1 && data.column.index >= 2 && d.holCols[data.column.index - 2]) {
+                        data.cell.styles.fillColor = [220, 38, 38]; data.cell.styles.textColor = [255, 255, 255];
+                    }
+                    if (data.section === 'body' && data.column.index >= 2) {
+                        const c = d.rows[data.row.index].cells[data.column.index - 2];
+                        if (c.hol) data.cell.styles.fillColor = [254, 202, 202];
+                        if (c.off) data.cell.styles.fillColor = [229, 231, 235];
+                        if (c.sym) { data.cell.styles.fontStyle = 'bold'; data.cell.styles.fontSize = c.sym === '·' ? 9 : 6.5; }
+                    }
+                }
+            });
+            const y = doc.lastAutoTable.finalY + 5;
+            doc.setFontSize(8);
+            doc.text('Keterangan:  ·  Hadir   |   S  Sakit   |   I  Izin   |   A  Alfa / tanpa keterangan   |   D  Dispensasi   |   Kolom merah bergaris tengah: libur (Sabtu, Minggu, libur nasional, atau ditandai manual)   |   Kolom abu-abu: di luar periode', 8, y);
+            doc.save(`Daftar_Hadir_Matriks_VIIIA_${d.y}-${String(d.m).padStart(2, '0')}.pdf`);
+            showToast('PDF matriks bulanan berhasil diunduh.', 'success');
+        }
+        document.addEventListener('DOMContentLoaded', () => {
+            const area = document.getElementById('recap-export-area');
+            if (!area) return;
+            area.insertAdjacentHTML('beforebegin', `<div class="flex flex-wrap items-center gap-2"><span class="text-xs font-bold text-ice-300">Format laporan:</span>
+                <button type="button" data-rfmt="summary" onclick="setRecapFormat('summary')">Ringkasan</button>
+                <button type="button" data-rfmt="matrix" onclick="setRecapFormat('matrix')">Matriks Bulanan (· S I A D)</button></div>`);
+            try { renderMatrix(); } catch (e) { console.error(e); }
+        });
+
 
         function showToast(message, type = 'info') {
             const container = document.getElementById('toast-container');
